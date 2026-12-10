@@ -265,10 +265,8 @@ impl Database {
     // A non-generic version.
     #[cfg(all(feature = "fs", feature = "memmap"))]
     fn load_font_file_impl(&mut self, path: &std::path::Path) -> Result<(), std::io::Error> {
-        let file = std::fs::File::open(path)?;
-        let data: &[u8] = unsafe { &memmap2::MmapOptions::new().map(&file)? };
-
-        self.load_fonts_from_file(path, data);
+        let data = font_file_data(path)?;
+        self.load_fonts_from_file(path, data.as_ref());
         Ok(())
     }
 
@@ -753,8 +751,7 @@ impl Database {
                 return Some((data.clone(), face_index));
             }
             Source::File(ref path) => {
-                let file = std::fs::File::open(path).ok()?;
-                let shared_data = std::sync::Arc::new(memmap2::MmapOptions::new().map(&file).ok()?)
+                let shared_data = std::sync::Arc::new(font_file_data(path).ok()?)
                     as std::sync::Arc<dyn AsRef<[u8]> + Send + Sync>;
                 (path.clone(), shared_data)
             }
@@ -910,16 +907,27 @@ impl Source {
             }
             #[cfg(all(feature = "fs", feature = "memmap"))]
             Source::File(ref path) => {
-                let file = std::fs::File::open(path).ok()?;
-                let data = unsafe { &memmap2::MmapOptions::new().map(&file).ok()? };
-
-                Some(p(data))
+                let data = font_file_data(path).ok()?;
+                Some(p(data.as_ref()))
             }
             Source::Binary(ref data) => Some(p(data.as_ref().as_ref())),
             #[cfg(all(feature = "fs", feature = "memmap"))]
             Source::SharedFile(_, ref data) => Some(p(data.as_ref().as_ref())),
         }
     }
+}
+
+// Reading a mapped font can raise an in-page exception on Windows. A file read
+// reports the same failure as an I/O error.
+#[cfg(all(feature = "fs", feature = "memmap", windows))]
+fn font_file_data(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    std::fs::read(path)
+}
+
+#[cfg(all(feature = "fs", feature = "memmap", not(windows)))]
+fn font_file_data(path: &std::path::Path) -> std::io::Result<memmap2::Mmap> {
+    let file = std::fs::File::open(path)?;
+    unsafe { memmap2::MmapOptions::new().map(&file) }
 }
 
 /// A database query.
